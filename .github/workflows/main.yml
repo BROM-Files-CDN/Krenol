@@ -1,0 +1,111 @@
+name: Build Samsung Galaxy A04 Kernel
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-kernel:
+    runs-on: ubuntu-latest
+
+    steps:
+    # 1️⃣ Free up runner disk BEFORE anything heavy
+    - name: Free disk space (Ubuntu runner)
+      uses: jlumbroso/free-disk-space@main
+      with:
+        tool-cache: true          # ~6 GB
+        android: true             # ~12 GB
+        dotnet: true              # ~2 GB
+        haskell: true             # ~2 GB
+        large-packages: true      # ~5 GB (LLVM extras, texlive, etc.)
+        docker-images: true       # ~3 GB
+        swap-storage: false       # keep swap for build headroom
+
+    - name: Show free space after cleanup
+      run: df -h
+
+    # 2️⃣ Shallow checkout of the kernel tree
+    - name: Checkout kernel source
+      uses: actions/checkout@v4
+      with:
+        repository: BROM-Files-CDN/Krenol
+        path: kernel
+        fetch-depth: 1
+        submodules: false
+        lfs: false
+
+    # 3️⃣ ccache to speed up repeat builds (optional but helpful)
+    - name: Setup ccache
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: a04-kernel-${{ github.sha }}
+        max-size: 3G
+
+    # 4️⃣ Install only what's needed
+    - name: Install build dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          bc bison flex libssl-dev libelf-dev \
+          build-essential clang lld llvm \
+          gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi \
+          device-tree-compiler cpio python3 rsync zip
+        sudo apt-get clean
+        sudo rm -rf /var/lib/apt/lists/*
+
+    - name: Set build environment
+      run: |
+        echo "ARCH=arm64" >> $GITHUB_ENV
+        echo "CROSS_COMPILE=aarch64-linux-gnu-" >> $GITHUB_ENV
+        echo "CROSS_COMPILE_COMPAT=arm-linux-gnueabi-" >> $GITHUB_ENV
+        echo "CC=clang" >> $GITHUB_ENV
+        echo "CLANG_TRIPLE=aarch64-linux-gnu-" >> $GITHUB_ENV
+        echo "LLVM_IAS=1" >> $GITHUB_ENV
+        echo "KBUILD_BUILD_HOST=github-actions" >> $GITHUB_ENV
+        echo "KBUILD_BUILD_USER=ci-bot" >> $GITHUB_ENV
+        echo "PATH=/usr/lib/ccache:$PATH" >> $GITHUB_ENV
+
+    - name: Configure kernel (a04_defconfig)
+      working-directory: kernel
+      run: |
+        make ARCH=${{ env.ARCH }} \
+             CC=${{ env.CC }} \
+             CLANG_TRIPLE=${{ env.CLANG_TRIPLE }} \
+             CROSS_COMPILE=${{ env.CROSS_COMPILE }} \
+             LLVM_IAS=${{ env.LLVM_IAS }} \
+             a04_defconfig
+
+    - name: Build kernel
+      working-directory: kernel
+      run: |
+        make ARCH=${{ env.ARCH }} \
+             CC=${{ env.CC }} \
+             CLANG_TRIPLE=${{ env.CLANG_TRIPLE }} \
+             CROSS_COMPILE=${{ env.CROSS_COMPILE }} \
+             LLVM_IAS=${{ env.LLVM_IAS }} \
+             -j$(nproc)
+
+    # 5️⃣ Drop build intermediates before uploading (saves space & time)
+    - name: Strip intermediate objects
+      working-directory: kernel
+      run: |
+        find . -name '*.o' -delete
+        find . -name '*.a' -delete
+        find . -name '*.cmd' -delete
+        du -sh . || true
+        df -h
+
+    - name: Upload kernel artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: a04-kernel
+        path: |
+          kernel/arch/arm64/boot/Image
+          kernel/arch/arm64/boot/Image.gz
+          kernel/System.map
+          kernel/vmlinux
+        if-no-files-found: error
+        compression-level: 6
