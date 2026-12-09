@@ -9,14 +9,14 @@ on:
 
 jobs:
   build-kernel:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest-4-cores
 
     steps:
     # 1️⃣ Free up runner disk BEFORE anything heavy
     - name: Free disk space (Ubuntu runner)
       uses: jlumbroso/free-disk-space@main
       with:
-        tool-cache: true          # ~6 GB
+        preinstalled-runtimes: true          # ~6 GB
         android: true             # ~12 GB
         dotnet: true              # ~2 GB
         haskell: true             # ~2 GB
